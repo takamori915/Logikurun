@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ロジクルン</title>
+<style>
+body{margin:0;background:#eaf6ff;color:#223;font-family:sans-serif;-webkit-user-select:none;user-select:none}
+main{max-width:520px;margin:auto;padding:8px}
+button{font:bold 16px sans-serif;border:0;border-radius:10px;padding:10px 4px;background:#fff;color:#223;box-shadow:0 3px 0 #9bb;touch-action:manipulation}
+button:disabled{opacity:.4}
+.row{display:grid;gap:6px;margin:6px 0}
+#levels{grid-template-columns:repeat(5,1fr)}#levels button{font-size:13px}#cmds{grid-template-columns:repeat(3,1fr)}#colors{grid-template-columns:repeat(8,1fr);gap:8px}#colors button{height:38px;border:1px solid #567}.size{grid-template-columns:1fr 2fr 1fr;align-items:center;text-align:center}#lines button{font-size:13px}#lines,#ctl,#times,#saverow{grid-template-columns:1fr 1fr}#viewrow,#waza{grid-template-columns:repeat(3,1fr)}
+.on{outline:4px solid #f80}
+canvas{touch-action:none;width:100%;display:block;background:#cdeaff;border-radius:12px}
+#msg{min-height:1.5em;text-align:center;font-weight:bold}
+#prog{display:flex;flex-wrap:wrap;gap:4px;min-height:48px;background:#fff8;border-radius:10px;padding:6px}
+#prog button{font-size:14px;padding:6px 8px}
+#go{background:#ffd23f}
+</style></head><body><main>
+<div class="row" id="levels"></div>
+<canvas id="c" width="520" height="500"></canvas>
+<div class="row" id="viewrow"><button id="zout">－ ちいさく</button><button id="zin">＋ おおきく</button><button id="view">👀 もとの向き</button></div>
+<div class="row size"><button id="uless">－</button><b id="unum"></b><button id="umore">＋</button></div>
+<div class="row size"><button id="dless">－</button><b id="dnum"></b><button id="dmore">＋</button></div>
+<div class="row size"><button id="wless">－</button><b id="wnum"></b><button id="wmore">＋</button></div>
+<div class="row size"><button id="lless">－</button><b id="lnum"></b><button id="lmore">＋</button></div>
+<div class="row" id="lines"><button id="grid"></button><button id="height"></button></div>
+<div id="msg" aria-live="polite"></div>
+<div id="prog"></div>
+<div class="row" id="ctl"><button id="go">▶ うごかす</button><button id="back">⌫ 1まいけす</button><button id="clr">ぜんぶけす</button><button id="undo">↩️ まえのしじ</button></div>
+<div class="row" id="cmds"></div>
+<div class="row" id="times"><button id="less">🔁 かいすう －</button><button id="more">🔁 かいすう ＋</button></div>
+<div class="row" id="colors"></div>
+<div class="row" id="saverow"><button id="save">💾 ほぞん</button><button id="del">🗑 わざをけす</button></div>
+<div class="row" id="waza"></div>
+<small>カードをならべて「うごかす」。ブロックはのこり、ロジクルンはつづきからうごきます。ならんだカードをおすとえらべて、おきかえられます。「1まいけす」でけせます。ちずをゆびでうごかすと、まわして見られます。</small>
+</main><script>
+const C=5.5,MAX=15;let up=8,down=8,wide=11,long=11,showGrid=true,showHeight=true;
+const lo=n=>C-n/2,inside=(x,y,w,l)=>x>=lo(w)&&x<lo(w)+w&&y>=lo(l)&&y<lo(l)+l;
+const COL=[["あか","#e5534b"],["き","#f2c230"],["みどり","#4caf50"],["あお","#4a86e8"],["ちゃ","#a8744f"],["ピンク","#f48fb1"],["オレンジ","#ff9800"],["きみどり","#a4d63a"],["みずいろ","#6fd3f2"],["むらさき","#9c5fc4"],["はだいろ","#ffd5ad"],["しろ","#ffffff"],["はいいろ","#9e9e9e"],["くろ","#333333"],["こんいろ","#283a8f"],["ふかみどり","#1b6b3a"]];
+const ORDER=[0,5,6,1,7,2,15,8,3,14,9,4,10,11,12,13];
+const NAME={F:"⬆️まえ",L:"↩️ひだり",R:"↪️みぎ",P:"🧱おく",X:"🧹はずす",U:"🔼うえ",D:"🔽した",S:"",E:"】ここまで"};
+const range=n=>[...Array(n).keys()];
+const LV=[["1 ブロック",[[5,6,0]]],["2 はしら",range(3).map(z=>[5,6,z])],["3 かべ",[[4,6,0],[5,6,0],[6,6,0]]],
+["4 もん",[[4,6,0],[4,6,1],[6,6,0],[6,6,1],[4,6,2],[5,6,2],[6,6,2]]],["じゆう",null]];
+let lv=0,prog=[],world=new Map(),bot,running=false,token=0,active=-1,history=[];
+const $=id=>document.getElementById(id),g=$("c").getContext("2d"),key=(x,y,z)=>x+","+y+","+z;
+const DIR=[[0,-1],[1,0],[0,1],[-1,0]];
+function reset(){world=new Map();bot={x:5,y:7,z:0,d:0};history=[];}
+const P0=Math.asin(12/23);let yaw=0,pitch=P0,zoom=1;
+function turn(x,y){const u=x-C,v=y-C,c=Math.cos(yaw),n=Math.sin(yaw);return[u*c-v*n,u*n+v*c]}
+function pt(x,y,z){const[u,v]=turn(x,y),Z=27*Math.cos(pitch),cy=250+(up-down)*Z/2;return[260+(u-v)*23,cy+(u+v)*23*Math.sin(pitch)-z*Z]}
+function depth(x,y,z){const[u,v]=turn(x+.5,y+.5);return(u+v)*23*Math.cos(pitch)+(z+.5)*27*Math.sin(pitch)}
+function faces(x,y,z){const q=(i,j,k)=>pt(x+i,y+j,z+k),out=[],c=Math.cos(pitch);
+ for(const[nx,ny,e]of[[0,-1,[[0,0],[1,0]]],[1,0,[[1,0],[1,1]]],[0,1,[[1,1],[0,1]]],[-1,0,[[0,1],[0,0]]]]){
+  const[a,b]=turn(nx+C,ny+C);if((a+b)*c>.001)out.push([[q(...e[0],1),q(...e[1],1),q(...e[1],0),q(...e[0],0)],a-b>0?.35:.2])}
+ const up=Math.sin(pitch),k=up>0?1:0;if(Math.abs(up)>.001)out.push([[q(0,0,k),q(1,0,k),q(1,1,k),q(0,1,k)],up>0?0:.45]);
+ return out}
+function poly(p,fill,line){g.beginPath();p.forEach((q,i)=>i?g.lineTo(...q):g.moveTo(...q));g.closePath();if(fill){g.fillStyle=fill;g.fill()}g.strokeStyle=line;g.stroke()}
+function cube(x,y,z,col){for(const[p,s]of faces(x,y,z)){poly(p,col,"#0006");if(s)poly(p,"rgba(0,0,0,"+s+")","#0006")}}
+function ghost(x,y,z){g.setLineDash([4,3]);g.lineWidth=2;faces(x,y,z).forEach(f=>poly(f[0],"rgba(255,255,255,.25)","#d60"));g.setLineDash([]);g.lineWidth=1}
+function poles(scale){const x0=lo(wide),y0=lo(long),corners=[[x0,y0],[x0+wide,y0],[x0+wide,y0+long],[x0,y0+long]];
+ const left=corners.reduce((m,q)=>pt(...q,0)[0]<pt(...m,0)[0]?q:m);
+ for(const[x,y]of corners){poly([pt(x,y,-down),pt(x,y,up)],null,"#357a");for(let z=-down;z<=up;z++){const q=pt(x,y,z);poly([[q[0]-4,q[1]],[q[0]+4,q[1]]],null,z?"#357a":"#e50")}}
+ const gap=27*Math.abs(Math.cos(pitch))*scale;if(gap<4)return;const every=Math.ceil(12/gap);
+ g.fillStyle="#135";g.font=(11/scale)+"px sans-serif";g.textBaseline="middle";
+ for(let z=-down;z<up;z++){const k=z<0?-z:z+1;if((k-1)%every)continue;const q=pt(...left,z+.5);g.fillStyle=z<0?"#e65c00":"#1456a0";g.fillText(z<0?"-"+k:k,q[0]+6/scale,q[1])}g.textBaseline="alphabetic"}
+function ruler(scale){const x0=lo(wide),y0=lo(long);
+ const axis=(count,edges,at,num,color)=>{const mid=e=>pt(...at((count-1)/2,e),0)[1],e=mid(edges[0])>mid(edges[1])?edges[0]:edges[1];
+  const p=pt(...at(0,e),0),q=pt(...at(1,e),0),every=Math.max(1,Math.ceil(14/(Math.hypot(p[0]-q[0],p[1]-q[1])*scale||1)));
+  g.fillStyle=color;for(let i=0;i<count;i++){const n=num(i);if((n-1)%every)continue;g.fillText(n,...pt(...at(i,e),0))}};
+ g.font="bold "+(12/scale)+"px sans-serif";g.textAlign="center";g.textBaseline="middle";
+ axis(wide,[y0-1.1,y0+long+1.1],(i,e)=>[x0+i+.5,e],i=>i+1,"#1456a0");
+ axis(long,[x0-1.1,x0+wide+1.1],(i,e)=>[e,y0+i+.5],i=>long-i,"#8a3b00");
+ g.textAlign="start";g.textBaseline="alphabetic"}
+function draw(){g.clearRect(0,0,520,500);g.save();const c=Math.cos(yaw),n=Math.sin(yaw),m=showGrid?1.4:0,a=wide/2+m,b=long/2+m,fit=Math.min(1,256/(23*(a*Math.abs(c-n)+b*Math.abs(c+n))),245/(23*(a*Math.abs(c+n)+b*Math.abs(c-n))*Math.abs(Math.sin(pitch))+(up+down)*13.5*Math.abs(Math.cos(pitch))));g.translate(260,250);g.scale(zoom*fit,zoom*fit);g.translate(-260,-250);
+ const grid=()=>{if(showGrid)for(let x=lo(wide);x<lo(wide)+wide;x++)for(let y=lo(long);y<lo(long)+long;y++)poly([pt(x,y,0),pt(x+1,y,0),pt(x+1,y+1,0),pt(x,y+1,0)],null,"#4a835066")},above=Math.sin(pitch)>=0;
+ const items=[...world].map(([k,c])=>[...k.split(",").map(Number),c]);items.push([bot.x,bot.y,bot.z,null]);
+ items.sort((a,b)=>depth(...a)-depth(...b));
+ const show=list=>{for(const[x,y,z,c]of list){if(c)cube(x,y,z,c);else robot()}},low=items.filter(a=>a[2]<0),high=items.filter(a=>a[2]>=0);
+ if(showHeight)poles(zoom*fit);
+ show(above?low:high);grid();show(above?high:low);
+ if(showGrid)ruler(zoom*fit);
+ if(showHeight&&bot.z){g.setLineDash([5,4]);g.lineWidth=2;poly([pt(bot.x+.5,bot.y+.5,bot.z>0?bot.z:bot.z+1),pt(bot.x+.5,bot.y+.5,0)],null,"#e50");g.setLineDash([]);g.lineWidth=1}
+ (LV[lv][1]||[]).filter(t=>!world.has(key(...t))).forEach(t=>ghost(...t));
+ const[dx,dy]=DIR[bot.d],q=pt(bot.x+.5+dx*.75,bot.y+.5+dy*.75,bot.z+.5);g.fillStyle="#f50";g.beginPath();g.arc(...q,5,0,7);g.fill();
+ g.restore();g.fillStyle="#223";g.font="bold 15px sans-serif";g.fillText("たかさ "+(bot.z<0?bot.z:bot.z+1)+"　🟠＝ロジクルンのまえ",10,22)}
+function robot(){const{x,y,z}=bot;const s=pt(x+.5,y+.5,0);g.fillStyle="#0003";g.beginPath();g.ellipse(s[0],s[1],14,7,0,0,7);g.fill();
+ const[px,py]=pt(x+.5,y+.5,z+.5);g.save();g.translate(px,py);g.lineWidth=1.5;
+ const oval=(cx,cy,rx,ry,rot,fill,line)=>{g.beginPath();g.ellipse(cx,cy,rx,ry,rot,0,7);g.fillStyle=fill;g.fill();if(line){g.strokeStyle=line;g.stroke()}};
+ for(const m of[-1,1]){oval(m*15,-5,10,7,m*-.6,"#b9ecff","#2b8fc4");oval(m*13,7,7,5,m*.5,"#d8f5ff","#2b8fc4")}
+ oval(0,-1,14,14,0,"#f27bb0","#a33a70");
+ oval(0,2,11,11,0,"#ffe0c2");
+ g.fillStyle="#f27bb0";g.beginPath();g.moveTo(-12,0);g.quadraticCurveTo(-11,-15,2,-13);g.quadraticCurveTo(12,-12,12,0);g.quadraticCurveTo(5,-2,2,-8);g.quadraticCurveTo(-3,-2,-12,0);g.fill();
+ for(const m of[-1,1]){oval(m*4.5,2,1.8,2.6,0,"#33233a");oval(m*7,6.5,2.3,1.4,0,"#ff9aa8")}
+ g.strokeStyle="#a33a4a";g.beginPath();g.arc(0,5.5,3.5,.3,Math.PI-.3);g.stroke();g.restore();g.lineWidth=1}
+function expand(p,depth=0){const st=[{out:[]}];const add=(to,list)=>{for(const o of list){to.push(o);if(to.length>1000)return false}return true};
+ for(let i=0;i<p.length;i++){const o=p[i];
+  if(o.c=="S")st.push({out:[],n:o.n||3});
+  else if(o.c=="E"){if(st.length<2)return null;const b=st.pop();for(let n=0;n<b.n;n++)if(!add(st.at(-1).out,b.out))return null}
+  else if(o.c=="W"){const inner=depth<20&&expand(o.body,depth+1);if(!inner||!add(st.at(-1).out,inner.map(q=>({...q,i}))))return null}
+  else if(!add(st.at(-1).out,[{...o,i}]))return null}
+ return st.length==1?st[0].out:null}
+function step(o){const[dx,dy]=DIR[bot.d];let{x,y,z}=bot;
+ if(o.c=="L")bot.d=(bot.d+3)%4;else if(o.c=="R")bot.d=(bot.d+1)%4;
+ else if(o.c=="P"){x+=dx;y+=dy;if(!inside(x,y,wide,long))return"そとにはおけないよ";if(world.has(key(x,y,z)))return"そこにはもうブロックがあるよ";world.set(key(x,y,z),COL[o.k][1])}
+ else if(o.c=="X"){if(!world.delete(key(x+dx,y+dy,z)))return"はずすブロックがないよ"}
+ else{if(o.c=="F"){x+=dx;y+=dy}if(o.c=="U")z++;if(o.c=="D")z--;
+  if(!inside(x,y,wide,long)||z<-down||z>=up)return"そっちにはいけないよ";if(world.has(key(x,y,z)))return"ブロックにぶつかった！";Object.assign(bot,{x,y,z})}
+ return null}
+function judge(){const t=LV[lv][1];if(!t)return"できた！ なにをつくったか おしえてね";
+ const ok=t.filter(p=>world.has(key(...p))).length;if(ok==t.length&&world.size==t.length)return"🎉 せいかい！";
+ return ok==t.length?"よぶんなブロックがあるよ。「まえのしじ」でもどせるよ":"あと "+(t.length-ok)+"こ。つづきをならべるか、「まえのしじ」でもどそう"}
+const say=s=>$("msg").textContent=s;
+async function run(){if(running)return;const list=expand(prog);if(!list)return say("🔁と】のかず、くりかえしすぎをたしかめてね");if(!list.length)return say("カードをならべてね");
+ const my=++token;history.push({world:new Map(world),bot:{...bot},prog:[...prog]});running=true;sel=-1;lastRun=[...prog];ui();say("うごいているよ…");
+ let err=null;
+ for(const o of list){await new Promise(r=>setTimeout(r,500));if(my!=token)return;active=o.i;err=step(o);ui();draw();if(err)break}
+ running=false;active=-1;prog=[];ui();say(err?err+" 「まえのしじ」でもどせるよ":judge())}
+function undo(){const h=history.pop();if(!h)return;stop();({world,bot,prog}=h);for(const[x,y]of[[bot.x,bot.y],...[...world.keys()].map(k=>k.split(",").map(Number))]){while(!inside(x,y,wide,long)){if(!inside(x,C,wide,long))wide+=2;if(!inside(C,y,wide,long))long+=2}}for(const z of[bot.z,...[...world.keys()].map(k=>+k.split(",")[2])]){up=Math.max(up,z+1);down=Math.max(down,-z)}sel=-1;say("まえのしじにもどしたよ");ui();draw()}
+function put(o){if(sel<0)prog.push(o);else prog[sel]=o;sel=-1}
+let sel=-1,color=0,times=3,lastRun=[],waza=[],deleting=false;
+const STORE="robot-daiku-waza";
+try{const v=JSON.parse(localStorage.getItem(STORE));if(Array.isArray(v))waza=v.filter(w=>w&&Array.isArray(w.body)&&expand(w.body))}catch(e){}
+function store(){try{localStorage.setItem(STORE,JSON.stringify(waza))}catch(e){}}
+function label(o){return o.c=="S"?"🔁"+(o.n||3)+"かい【":o.c=="W"?"⭐わざ"+o.id:NAME[o.c]}
+function wazaUI(){$("waza").innerHTML="";waza.forEach(w=>{const b=btn("waza",(deleting?"🗑":"⭐")+"わざ"+w.id,()=>{if(running)return;
+ if(deleting){waza=waza.filter(x=>x!==w);deleting=false;store();say("わざ"+w.id+"をけしたよ");ui()}else edit(()=>put({c:"W",id:w.id,body:w.body}))})});
+ $("del").className=deleting?"on":"";$("del").disabled=!waza.length}
+const cv=$("c"),touch=new Map();
+const setZoom=z=>{zoom=Math.max(.7,Math.min(3,z));draw()};
+const spread=()=>{const[a,b]=[...touch.values()];return Math.hypot(a[0]-b[0],a[1]-b[1])};
+cv.onpointerdown=e=>{touch.set(e.pointerId,[e.clientX,e.clientY]);cv.setPointerCapture&&cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{const old=touch.get(e.pointerId);if(!old)return;const before=touch.size==2?spread():0;touch.set(e.pointerId,[e.clientX,e.clientY]);
+ if(touch.size==1){yaw-=(e.clientX-old[0])*.01*(Math.cos(pitch)<0?-1:1);pitch=(pitch+(e.clientY-old[1])*.01)%(Math.PI*2);draw()}else if(before>0)setZoom(zoom*spread()/before)};
+cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=e=>touch.delete(e.pointerId);
+$("view").onclick=()=>{yaw=0;pitch=P0;setZoom(1)};
+$("zin").onclick=()=>setZoom(zoom*1.25);$("zout").onclick=()=>setZoom(zoom/1.25);
+function stop(){token++;running=false;active=-1}
+function edit(f){if(running)return;f();say("");ui();draw()}
+function need(){return Math.max(1,...(LV[lv][1]||[]).map(t=>t[2]+1))}
+function resize(du,dd){if(running)return;const u=up+du,d=down+dd;
+ if(u<1||u>MAX||d<0||d>MAX)return say("うえは1〜"+MAX+"だん、したは0〜"+MAX+"だんだよ");
+ if(u<need())return say("このおだいは、うえが"+need()+"だんいるよ");
+ if([bot.z,...[...world.keys()].map(k=>+k.split(",")[2])].some(z=>z>=u||z<-d))return say("ブロックかロジクルンがはみだすから、へらせないよ");
+ up=u;down=d;say("うえ"+up+"だん、した"+down+"だんにしたよ");ui();draw()}
+$("uless").onclick=()=>resize(-1,0);$("umore").onclick=()=>resize(1,0);$("dless").onclick=()=>resize(0,-1);$("dmore").onclick=()=>resize(0,1);
+function widen(dw,dl){if(running)return;const w=wide+dw,l=long+dl;
+ if(w<7||w>21||l<7||l>21)return say("ひろさは7〜21マスだよ");
+ const all=[[bot.x,bot.y],...[...world.keys()].map(k=>k.split(",").map(Number)),...(LV[lv][1]||[])];
+ if(all.some(q=>!inside(q[0],q[1],w,l)))return say("ブロックかロジクルンがはみだすから、へらせないよ");
+ wide=w;long=l;say("よこ"+wide+"マス、まえうしろ"+long+"マスにしたよ");ui();draw()}
+$("wless").onclick=()=>widen(-2,0);$("wmore").onclick=()=>widen(2,0);$("lless").onclick=()=>widen(0,-2);$("lmore").onclick=()=>widen(0,2);
+$("grid").onclick=()=>{showGrid=!showGrid;ui();draw()};$("height").onclick=()=>{showHeight=!showHeight;ui();draw()};
+function restart(){up=Math.max(up,need());stop();sel=-1;prog=[];reset();say("");ui();draw()}
+function btn(parent,text,fn){const b=document.createElement("button");b.textContent=text;b.onclick=fn;$(parent).appendChild(b);return b}
+function ui(){$("prog").innerHTML="";prog.forEach((o,i)=>{const b=btn("prog",label(o),()=>{if(running)return;sel=sel==i?-1:i;say(sel<0?"":"えらんだよ。かえたいカードをおしてね");ui()});if(o.c=="P")b.style.borderBottom="6px solid "+COL[o.k][1];if(i==active||i==sel)b.className="on";b.setAttribute("aria-pressed",i==sel)});
+ [...$("levels").children].forEach((b,i)=>b.className=i==lv?"on":"");[...$("colors").children].forEach((b,i)=>b.className=ORDER[i]==color?"on":"");$("go").disabled=running;$("wnum").textContent="よこ "+wide+"マス";$("lnum").textContent="まえうしろ "+long+"マス";
+ $("grid").textContent="じめんのせん："+(showGrid?"表示":"非表示");$("height").textContent="たかさのせん："+(showHeight?"表示":"非表示");$("unum").textContent="うえ "+up+"だん";$("dnum").textContent="した "+down+"だん";$("rep").textContent=label({c:"S",n:times});wazaUI();$("undo").disabled=!history.length}
+LV.forEach((l,i)=>btn("levels",l[0],()=>{lv=i;restart()}));
+Object.keys(NAME).forEach(c=>{const b=btn("cmds",NAME[c],()=>edit(()=>put(c=="S"?{c,n:times}:{c,k:color})));if(c=="S")b.id="rep"});
+function count(d){if(running)return;const o=prog[sel],clamp=n=>Math.max(2,Math.min(10,n));
+ if(o&&o.c=="S"){prog[sel]={...o,n:clamp((o.n||3)+d)};say("えらんだ🔁を"+prog[sel].n+"かいにしたよ")}else times=clamp(times+d);ui()}
+$("less").onclick=()=>count(-1);$("more").onclick=()=>count(1);
+$("save").onclick=()=>{if(running)return;const body=prog.length?prog:lastRun,list=expand(body);
+ if(!list||!list.length)return say("ほぞんできないよ。カードと 🔁】をたしかめてね");
+ const id=[1,2,3,4,5,6].find(n=>!waza.some(w=>w.id==n));if(!id)return say("わざは6こまで。どれかをけしてね");
+ waza.push({id,body:JSON.parse(JSON.stringify(body))});waza.sort((a,b)=>a.id-b.id);store();say("⭐わざ"+id+"をほぞんしたよ");ui()};
+$("del").onclick=()=>{if(running)return;deleting=!deleting;say(deleting?"けしたい わざをおしてね":"");ui()};
+ORDER.forEach(i=>{const c=COL[i],b=btn("colors","",()=>{if(running)return;color=i;if(prog[sel]&&prog[sel].c=="P")prog[sel]={...prog[sel],k:i};ui()});b.style.background=c[1];b.setAttribute("aria-label",c[0]);b.title=c[0]});
+$("go").onclick=run;$("back").onclick=()=>edit(()=>{if(sel<0)prog.pop();else prog.splice(sel,1);sel=-1});$("clr").onclick=restart;$("undo").onclick=undo;
+reset();ui();draw();
+</script></body></html>
